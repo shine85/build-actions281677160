@@ -327,7 +327,38 @@ diff --git a/common.sh b/common.sh
    " >> "${DEFAULT_PATH}"
  fi
  
-@@ -1279,7 +1199,8 @@
+@@ -776,12 +696,9 @@
+ if [[ "${Create_Ipv6_Lan}" == "1" ]]; then
+ echo '
+-CONFIG_PACKAGE_ipv6helper=y
+ CONFIG_PACKAGE_ip6tables=y
+ CONFIG_PACKAGE_dnsmasq_full_dhcpv6=y
+ CONFIG_PACKAGE_odhcp6c=y
+ CONFIG_PACKAGE_odhcpd-ipv6only=y
+ CONFIG_IPV6=y
+-CONFIG_PACKAGE_6rd=y
+-CONFIG_PACKAGE_6to4=y
+ ' >> ${HOME_PATH}/.config
+ fi
+@@ -834,7 +751,6 @@
+ CONFIG_PACKAGE_luci-base=y
+ CONFIG_PACKAGE_luci-compat=y
+ CONFIG_PACKAGE_luci-i18n-base-zh-cn=y
+-CONFIG_PACKAGE_luci-lib-ipkg=y
+ CONFIG_PACKAGE_default-settings=y
+ CONFIG_PACKAGE_default-settings-chn=y
+ EOF
+@@ -1181,7 +1097,8 @@
+     sed -i '/CONFIG_PACKAGE_kmod-fs-nfs-common-rpcsec=y/d' ${HOME_PATH}/.config
+     sed -i '/CONFIG_PACKAGE_kmod-fs-nfs-common=y/d' ${HOME_PATH}/.config
+   fi
+-  if [[ `grep -c "CONFIG_PACKAGE_luci-app-ssr-plus_INCLUDE_Shadowsocks_Rust_Client=y" ${HOME_PATH}/.config` -eq '1' ]]; then
++  if grep -Fxq 'CONFIG_PACKAGE_luci-app-ssr-plus=y' "${HOME_PATH}/.config" &&
++     grep -Fxq 'CONFIG_PACKAGE_luci-app-ssr-plus_INCLUDE_Shadowsocks_Rust_Client=y' "${HOME_PATH}/.config"; then
+     sed -i '/CONFIG_PACKAGE_luci-app-ssr-plus_INCLUDE_Shadowsocks_Libev_Client/d' ${HOME_PATH}/.config
+     sed -i '/CONFIG_PACKAGE_luci-app-ssr-plus_INCLUDE_Shadowsocks_Rust_Client/d' ${HOME_PATH}/.config
+     sed -i '/CONFIG_PACKAGE_shadowsocks-libev-ss-local/d' ${HOME_PATH}/.config
+@@ -1279,7 +1196,8 @@
  # 远程更新处理固件
  if [ "${UPDATE_FIRMWARE_ONLINE}" == "true" ]; then
    cd ${HOME_PATH}

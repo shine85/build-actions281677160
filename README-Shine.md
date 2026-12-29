@@ -80,6 +80,19 @@ CONFIG_FILE="x86_64 x86_64_250"
 
 刷入包含本次配置的新固件后，在「系统 → 系统 → 语言和界面」中选择 **Argon**，保存并应用即可切换；选择 **kucat** 可切回原主题。两阶段插件校验会检查 Argon 是否进入最终配置，并在生成 seed 时保留这项显式选择。
 
+### HomeProxy 和 Nikki 需要独立的 Shadowsocks 客户端吗？
+
+两套 x86 配置都不需要。HomeProxy 用 `sing-box`，Nikki 用 `mihomo-meta` 提供的 `mihomo`。核对已发布的 23.05、24.10、25.12 镜像后，确认没有其他预装包依赖 `ss-local` 或 `ss-redir`。旧固件装有这两个程序和 `shadowsocks-libev-config`，但没有安装 SSR Plus 主包。
+
+两份 seed 已取消对这三个包和 SSR Plus 客户端子选项的显式选择。`libev`、`libsodium`、`libmbedtls` 由构建系统按需选择。上游 23.05 的客户端替换逻辑仅在选中 SSR Plus 主包时执行。只有自写脚本等额外功能直接调用 `ss-local` 或 `ss-redir` 时，才需要单独保留相应程序。
+
+### 两套旁路由固件保留哪些依赖？
+
+两份 DIY 都设为 `Create_Ipv6_Lan=1`，由上级路由器提供 IPv6，旁路由通过 `@lan` 使用 DHCPv6。此模式保留 `odhcp6c`，不再强制选用会带入 6in4 的旧版 `ipv6helper`、`6rd`、`6to4`。两份 seed 也不再固定选择这三种隧道及其专用的 `kmod-sit`、`kmod-iptunnel`、`kmod-iptunnel4`。**原来手动配置过隧道的设备**，升级前请在对应 seed 中加回所用协议（例如 `CONFIG_PACKAGE_6in4=y`）再编译，内核模块按依赖带入。
+
+- `libpci` 在已查的 24.10、25.12 镜像里没有使用者。23.05 的 SNMP 通过 `libnetsnmp` 依赖它，因此取消跨版本固定选包，允许按需安装。预装插件不调用旧 Lua 模块 `luci.model.ipkg`，不再强制加入 `luci-lib-ipkg`；系统包管理器和 LuCI 软件包页面保留。
+- `resolveip` 由 LuCI 和 PPP 脚本调用，`openssh-sftp-server` 供 Dropbear 传输文件。Nikki 需要 `yq`、`ip-full` 及其依赖 `libbpf`、`libelf`；HomeProxy 订阅脚本在 24.10 使用 `ucode-mod-digest`。这些包和代理核心所需的网络模块均保留。
+
 ### 手动与矩阵验证（2026-09-09）
 
 - **手动选择单配置**：下拉框选 `x86_64` 或 `x86_64_250`，`tools/immortalwrt-config.sh matrix` 输出 `configs=["x86_64"]` 或 `["x86_64_250"]`，只编译选中的那个。
@@ -441,9 +454,12 @@ git commit
 
 | 失败提示 | 触发原因 | 处理 |
 |---|---|---|
-| `未请求的插件进入最终配置: luci-app-xxx` | 上游硬塞了一个**独立**新插件（包名不含下划线）且 defconfig 关不掉 | 在对应 `seed/<机型>` 里显式 `# CONFIG_PACKAGE_luci-app-xxx is not set`；确实要用就并入白名单 |
-| `请求的插件未进入最终配置: xxx` | kucat 等请求的包改了名或从 feed 消失 | 核对来源仓库新包名，同步改 seed 与脚本 `KUCAT_PACKAGES` |
+| `未请求的插件进入最终配置: luci-app-xxx` | 关闭未选插件后，再次执行 `make defconfig` 仍被依赖或默认值选中 | 查该包的依赖和默认值；确实需要时在对应 `seed/<机型>` 中显式选中 |
+| `请求的插件未进入最终配置: xxx` | 请求的包被改名、移除，或依赖未满足 | 先在构建树的 `tmp/.packageinfo` 查完整包名，再对照 `.config`；仅在 kucat 三包改名时同步调整 `KUCAT_PACKAGES` |
+| `tmp/.packageinfo` 缺失或没有 LuCI 应用或主题 | 无法区分独立插件与 Kconfig 子选项，已停止回写 | 检查 feed 安装、包扫描及首次 `make defconfig` 的日志 |
 | `kucat ACL 出现未知 JSON 错误` | sirpdboy 改了 `luci-theme-kucat` 的 ACL 文件内容 | 上游已修好则自动放行；否则更新 `repairKucatAcl` 第 18 行 sha256 或修复逻辑 |
 | `对比版本号文件下载失败` | 上游 `281677160/common` clone 失败或改动 | 多为偶发网络，重跑；持续失败查 common 仓库 |
 
-已通用解决、**不会再触发**的：`luci-app-<包>_<子选项>` 这类带下划线的 Kconfig 子选项（如 `luci-app-ssr-plus_INCLUDE_Xray`）随父包自动增删，`enabledLuci` 已忽略，无论上游带入哪个包的子选项都不再误判。这是 2026-09-26 run `36204661205` 定时编译失败的根因，修复见提交 `778513e`（`enabledLuci` 过滤含下划线的名字）。
+**2026 年 12 月的定时编译失败（#179–#182）：** 上游 [SSR Plus 更新到 198](https://github.com/281677160/openwrt-package/commit/04a4bf676b4f92dac29674f19263d56bcfc21bc9) 后移除了 `luci-app-ssr-plus_INCLUDE_Shadowsocks_Libev_Client`。两份旧 seed 仍有这行。此前的 `778513e` 只过滤了最终配置中的子选项，读取 seed 时仍把它当成必装插件，导致两个配置都在「补回kucat并核验所选插件」失败。无需启用 SSR Plus 或改选其他客户端。
+
+两个阶段现在都在首次 `make defconfig` 后读取 `tmp/.packageinfo`，用同一规则核验原始 seed 和最终配置：完整包名优先（如 `luci-app-msd_lite`）；只有完整名称未列为包、且下划线前缀匹配已知父包时，才按子选项处理。其余名称仍按独立插件核验。阶段一只保留 `diffconfig.sh` 输出的子选项，不强制补回已删除的选项；阶段二只检查，不回写。

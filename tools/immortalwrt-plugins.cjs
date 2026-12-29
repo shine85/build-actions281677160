@@ -25,8 +25,20 @@ function repairKucatAcl(home) {
   }
 }
 
-function requestedPlugins(seed) {
-  return [...new Set([...selected(seed)].filter(name => /^luci-(app|theme)-/.test(name)).concat(KUCAT_PACKAGES))].sort();
+// 完整包名优先；只有能找到父包的非包名才按子选项处理，未知名称仍严格核验。
+function isLuciPlugin(name, packages) {
+  if (!/^luci-(?:app|theme)-/.test(name)) return false;
+  if (packages.has(name)) return true;
+  for (let i = name.indexOf('_'); i !== -1; i = name.indexOf('_', i + 1)) {
+    if (packages.has(name.slice(0, i))) return false;
+  }
+  return true;
+}
+
+function requestedPlugins(seed, packages) {
+  if (!packages?.size) throw new Error('tmp/.packageinfo 中没有 LuCI 应用或主题');
+  const requested = [...selected(seed)].filter(name => isLuciPlugin(name, packages));
+  return [...new Set([...requested, ...KUCAT_PACKAGES])].sort();
 }
 
 function rewritePackages(text, packages, enabled) {
@@ -41,15 +53,6 @@ function rewritePackages(text, packages, enabled) {
 
 function selectPackages(text, packages) {
   return rewritePackages(text, packages, true);
-}
-
-function enabledLuci(text) {
-  // luci-app-ssr-plus_INCLUDE_Xray 之类带下划线的是包内 Kconfig 子选项，随父包 luci-app-ssr-plus
-  // 自动增删，无法作为独立包用 "is not set" 关闭（defconfig 会回填）。OpenWrt 独立包名只用
-  // 小写、数字和连字符，不含下划线，故这里只核验真正的独立包，忽略子选项。
-  return [...text.matchAll(/^CONFIG_PACKAGE_(luci-(?:app|theme)-[^\s=]+)=(y|m)\r?$/gm)]
-    .map(match => match[1])
-    .filter(name => !name.includes('_'));
 }
 
 function extraI18n(text, allowed) {
@@ -86,8 +89,6 @@ function ensurePlugins({ env = process.env, updateSeed = false, run = spawnSync 
   const output = updateSeed ? required(env, 'CONFIG_TXT') : null;
   // operates 和 CONFIG_TXT 已经过上游改写，不能用它们推断用户原始选择。
   const seed = fs.readFileSync(path.join(root, 'build', folder, 'seed', config), 'utf8');
-  const requested = requestedPlugins(seed);
-  const allowed = new Set([...requested, ...BASELINE_LUCI]);
   repairKucatAcl(home);
   const configPath = path.join(home, '.config');
   fs.writeFileSync(configPath, selectPackages(fs.readFileSync(configPath, 'utf8'), KUCAT_PACKAGES));
@@ -100,8 +101,19 @@ function ensurePlugins({ env = process.env, updateSeed = false, run = spawnSync 
     return result.stdout;
   };
   execute('make', ['defconfig']);
+  const metadata = fs.readFileSync(path.join(home, 'tmp/.packageinfo'), 'utf8');
+  const packages = new Set(Array.from(metadata.matchAll(/^Package:[ \t]+(luci-(?:app|theme)-\S+)[ \t]*\r?$/gm), match => match[1]));
+  const requested = requestedPlugins(seed, packages);
+  const allowed = new Set([...requested, ...BASELINE_LUCI]);
+  const unrequested = text => {
+    const extras = new Set(extraI18n(text, allowed));
+    for (const [, name] of text.matchAll(/^CONFIG_PACKAGE_([^\s=]+)=[ym]\r?$/gm)) {
+      if (isLuciPlugin(name, packages) && !allowed.has(name)) extras.add(name);
+    }
+    return [...extras];
+  };
   let generated = fs.readFileSync(configPath, 'utf8');
-  const extras = [...new Set([...enabledLuci(generated).filter(name => !allowed.has(name)), ...extraI18n(generated, allowed)])];
+  const extras = unrequested(generated);
   if (extras.length) {
     fs.writeFileSync(configPath, rewritePackages(generated, extras, false));
     execute('make', ['defconfig']);
@@ -110,7 +122,7 @@ function ensurePlugins({ env = process.env, updateSeed = false, run = spawnSync 
   const actual = selected(generated);
   const missing = requested.filter(name => !actual.has(name));
   if (missing.length) throw new Error('请求的插件未进入最终配置: ' + missing.join(', '));
-  const leftover = [...new Set([...enabledLuci(generated).filter(name => !allowed.has(name)), ...extraI18n(generated, allowed)])];
+  const leftover = unrequested(generated);
   if (leftover.length) throw new Error('未请求的插件进入最终配置: ' + leftover.join(', '));
 
   if (updateSeed) {

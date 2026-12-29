@@ -233,6 +233,49 @@ test('24.10 也会删除未选用的 qmodem，避免 next 语言包把大写包�
   assert.equal(fs.existsSync(fan), true);
 });
 
+test('旁路由只补齐原生 IPv6，隧道由 seed 选择，完整 IPv6 模式仍保留原选项', () => {
+  const f = fixture();
+  prepare(f);
+  const source = fs.readFileSync(path.join(f.common, 'common.sh'), 'utf8');
+  const start = source.indexOf('if [[ "${Enable_IPV6_function}" == "1" ]]; then\necho');
+  const end = source.indexOf('if [[ "${Delete_unnecessary_items}"', start);
+  assert.ok(start >= 0 && end > start);
+  const config = path.join(f.home, '.config');
+  for (const [lan, full, manual] of [['1', '0', ''], ['1', '0', 'CONFIG_PACKAGE_6rd=y\n'], ['0', '1', '']]) {
+    fs.writeFileSync(config, manual);
+    succeed(bash(source.slice(start, end), [], { env: { ...f.env, Create_Ipv6_Lan: lan, Enable_IPV6_function: full, Enable_IPV4_function: '0' } }));
+    const output = fs.readFileSync(config, 'utf8');
+    assert.match(output, /^CONFIG_IPV6=y$/m);
+    assert.match(output, /^CONFIG_PACKAGE_odhcp6c=y$/m);
+    const tunnels = output.match(/^CONFIG_PACKAGE_(?:ipv6helper|6in4|6rd|6to4)=y$/gm) || [];
+    assert.deepEqual(tunnels, full === '1'
+      ? ['CONFIG_PACKAGE_ipv6helper=y', 'CONFIG_PACKAGE_6rd=y', 'CONFIG_PACKAGE_6to4=y']
+      : manual.trim().split('\n').filter(Boolean));
+  }
+});
+
+test('23.05 只有选中 SSR Plus 主包才执行旧客户端替换，残留子选项不能带入 Libev', () => {
+  const f = fixture();
+  prepare(f);
+  const source = fs.readFileSync(path.join(f.common, 'common.sh'), 'utf8');
+  const start = source.indexOf('if [[ "${REPO_BRANCH}" == *"18.06"* ]]', source.indexOf('function Diy_prevent()'));
+  const end = source.indexOf('\n! grep -q "CONFIG_PACKAGE_auto-scripts=y"', start);
+  assert.ok(start >= 0 && end > start);
+  const config = path.join(f.home, '.config');
+  const child = 'CONFIG_PACKAGE_luci-app-ssr-plus_INCLUDE_Shadowsocks_Rust_Client=y\n';
+  for (const enabled of [false, true]) {
+    const input = (enabled ? 'CONFIG_PACKAGE_luci-app-ssr-plus=y\n' : '') + child;
+    fs.writeFileSync(config, input);
+    succeed(bash(source.slice(start, end), [], { env: { ...f.env, REPO_BRANCH: 'openwrt-23.05' } }));
+    const output = fs.readFileSync(config, 'utf8');
+    if (!enabled) assert.equal(output, input);
+    else {
+      assert.match(output, /^CONFIG_PACKAGE_shadowsocks-libev-ss-local=y$/m);
+      assert.match(output, /^CONFIG_PACKAGE_shadowsocks-libev-ss-redir=y$/m);
+    }
+  }
+});
+
 test('保留数为零仍是有效的显式配置', () => {
   const f = fixture('x86_64', { KEEP_RELEASES: '0', KEEP_WORKFLOWS: '0' });
   prepare(f);

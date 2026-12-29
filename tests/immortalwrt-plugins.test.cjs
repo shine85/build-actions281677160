@@ -16,12 +16,17 @@ let sequence = 0;
 const kucat = ['luci-theme-kucat', 'luci-app-kucat-config', 'luci-i18n-kucat-config-zh-cn'];
 const lines = packages => packages.map(name => 'CONFIG_PACKAGE_' + name + '=y').join('\n') + '\n';
 
-function fixture() {
+function fixture({ metadata = [
+  'Package: luci-app-ssr-plus', 'Package: luci-app-homeproxy',
+  'Package: luci-app-msd_lite', 'Package: luci-theme-argon',
+].join('\n') + '\n' } = {}) {
   const root = path.join(suite, String(++sequence));
   const home = path.join(root, 'openwrt');
   const seed = path.join(root, 'build/Immortalwrt/seed/x86_64');
   fs.mkdirSync(path.dirname(seed), { recursive: true });
   fs.mkdirSync(home);
+  fs.mkdirSync(path.join(home, 'tmp'));
+  if (metadata !== null) fs.writeFileSync(path.join(home, 'tmp/.packageinfo'), metadata);
   const acl = path.join(home, 'package/luci-theme-kucat/root/usr/share/rpcd/acl.d/luci-theme-kucat.json');
   fs.mkdirSync(path.dirname(acl), { recursive: true });
   fs.writeFileSync(acl, '{"luci-theme-kucat":{"read":{"uci":["kucat"]}}}\n');
@@ -112,16 +117,90 @@ test('在构建之前修复上游 kucat ACL 的多余括号，保留原权限且
   assert.equal(fs.readFileSync(f.acl, 'utf8'), repaired);
 });
 
-test('双配置 seed 显式关闭 qmodem，请求列表不含未勾选插件', () => {
+test('双配置只请求实际选中的应用和主题，不把 qmodem 或 Kconfig 子选项列为插件', () => {
   const { requestedPlugins } = require('../tools/immortalwrt-plugins.cjs');
   for (const name of ['x86_64', 'x86_64_250']) {
     const seed = fs.readFileSync(path.join(repo, 'build/Immortalwrt/seed', name), 'utf8');
-    assert.match(seed, /# CONFIG_PACKAGE_luci-app-qmodem is not set/);
-    assert.match(seed, /# CONFIG_PACKAGE_luci-app-qmodem-next is not set/);
-    assert.deepEqual(requestedPlugins(seed).filter(item => /^luci-app-[a-z0-9-]+$/.test(item)), [
+    assert.doesNotMatch(seed, /^CONFIG_PACKAGE_luci-app-qmodem(?:-next)?=[ym]\r?$/m);
+    assert.doesNotMatch(seed, /^CONFIG_PACKAGE_(?:luci-app-ssr-plus(?:_\S+)?|shadowsocks-libev-\S+|shadowsocks-rust-sslocal)=[ym]\r?$/m, name);
+    assert.doesNotMatch(seed, /^CONFIG_PACKAGE_(?:6in4|6rd|6to4|ipv6helper|kmod-sit|kmod-iptunnel4?|libpci)=[ym]\r?$/m, name);
+    assert.match(seed, /^CONFIG_PACKAGE_resolveip=y\r?$/m, name);
+    assert.match(seed, /^CONFIG_PACKAGE_openssh-sftp-server=y\r?$/m, name);
+    assert.match(seed, /^CONFIG_PACKAGE_sing-box=y\r?$/m, name);
+    assert.match(seed, /^CONFIG_PACKAGE_mihomo-meta=y\r?$/m, name);
+    assert.deepEqual(requestedPlugins(seed, new Set(['luci-app-ssr-plus'])), [
       'luci-app-autoreboot', 'luci-app-frpc', 'luci-app-homeproxy', 'luci-app-kucat-config', 'luci-app-nikki',
-    ]);
+      'luci-i18n-kucat-config-zh-cn', 'luci-theme-argon', 'luci-theme-kucat',
+    ], name);
   }
+});
+
+test('包清单缺失或不含应用和主题时停止核验，不能回写 seed', () => {
+  for (const metadata of [null, '', 'Package: luci-base\nPackage: luci-i18n-base-zh-cn\n']) {
+    const f = fixture({ metadata });
+    const run = file => { assert.equal(file, 'make'); return { status: 0 }; };
+    assert.throws(() => invoke(f, { updateSeed: true, run }), /\.packageinfo/);
+    assert.equal(fs.readFileSync(f.output, 'utf8'), 'previous-seed\n');
+  }
+});
+
+test('带下划线的独立插件从 feed 消失时不能静默丢弃请求', () => {
+  const f = fixture({ metadata: 'Package: luci-app-ssr-plus\r\nPackage: luci-theme-argon\r\n' });
+  fs.appendFileSync(f.seed, lines(['luci-app-msd_lite', 'luci-app-ssr-plus_INCLUDE_Shadowsocks_Libev_Client']));
+  const run = () => ({ status: 0, stdout: 'CONFIG_TARGET_x86=y\n' });
+  assert.throws(() => invoke(f, { updateSeed: true, run }), /请求的插件未进入最终配置: luci-app-msd_lite$/);
+  assert.equal(fs.readFileSync(f.output, 'utf8'), 'previous-seed\n');
+});
+
+test('两阶段允许 defconfig 移除旧子选项，回写时只保留 diffconfig 输出的子选项', () => {
+  const obsolete = 'luci-app-ssr-plus_INCLUDE_Shadowsocks_Libev_Client';
+  const active = 'luci-app-homeproxy_INCLUDE_Test';
+  for (const updateSeed of [true, false]) {
+    const f = fixture();
+    fs.appendFileSync(f.seed, lines([obsolete, active, 'luci-theme-argon']));
+    fs.appendFileSync(path.join(f.home, '.config'), lines([active, 'luci-theme-argon']));
+    const run = file => file === 'make' ? { status: 0 } : { status: 0, stdout: lines([active]) };
+    const result = invoke(f, { updateSeed, run });
+    assert.ok(result.includes('luci-theme-argon'));
+    assert.ok(!result.includes(obsolete) && !result.includes(active));
+    const output = fs.readFileSync(f.output, 'utf8');
+    if (updateSeed) {
+      assert.ok(!output.includes(obsolete));
+      assert.ok(output.includes(lines([active])));
+      assert.ok(output.includes(lines(['luci-theme-argon'])));
+    } else {
+      assert.equal(output, 'previous-seed\n');
+    }
+  }
+});
+
+test('即使同名主题子选项存在，缺少请求的 Argon 主题也必须阻止回写', () => {
+  const f = fixture();
+  fs.appendFileSync(f.seed, lines(['luci-theme-argon']));
+  fs.appendFileSync(path.join(f.home, '.config'), lines(['luci-theme-argon_INCLUDE_Test']));
+  assert.throws(() => invoke(f, { updateSeed: true, run: () => ({ status: 0 }) }), /请求的插件未进入最终配置: luci-theme-argon$/);
+  assert.equal(fs.readFileSync(f.output, 'utf8'), 'previous-seed\n');
+});
+
+test('带下划线的独立插件仍须核验，缺包失败，选中时回写原包名', () => {
+  const f = fixture();
+  const plugin = 'luci-app-msd_lite';
+  const run = file => file === 'make' ? { status: 0 } : { status: 0, stdout: 'CONFIG_TARGET_x86=y\n' };
+  fs.appendFileSync(f.seed, lines([plugin]));
+  assert.throws(() => invoke(f, { updateSeed: true, run }), /请求的插件未进入最终配置: luci-app-msd_lite$/);
+  assert.equal(fs.readFileSync(f.output, 'utf8'), 'previous-seed\n');
+  fs.appendFileSync(path.join(f.home, '.config'), lines([plugin]));
+  invoke(f, { updateSeed: true, run });
+  assert.ok(fs.readFileSync(f.output, 'utf8').includes(lines([plugin])));
+});
+
+test('未请求的下划线包以模块形式被反复选中时也必须拒绝', () => {
+  const f = fixture();
+  const run = () => {
+    fs.appendFileSync(path.join(f.home, '.config'), 'CONFIG_PACKAGE_luci-app-msd_lite=m\n');
+    return { status: 0 };
+  };
+  assert.throws(() => invoke(f, { run }), /未请求的插件进入最终配置: luci-app-msd_lite$/);
 });
 
 test('defconfig 自动勾上的 luci-app 必须关掉，不能编进固件', () => {
