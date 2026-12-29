@@ -74,6 +74,12 @@ test('插件清单不一致或 LuCI 页面不可用不能通过运行验收', ()
   assert.throws(() => validate(broken), /LuCI|主题/);
 });
 
+test('即使网络、插件和页面正常，运行报告含 luci-lib-ipkg 也必须失败', () => {
+  const value = observation();
+  value.packages = [...value.packages, 'luci-lib-ipkg'];
+  assert.throws(() => validate(value), /禁止的冗余包 luci-lib-ipkg/);
+});
+
 test('网络、清单与登录页正常仍不能替代插件的实际运行证据', () => {
   const missing = observation();
   delete missing.pluginRuntime;

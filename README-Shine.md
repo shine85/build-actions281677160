@@ -91,6 +91,7 @@ CONFIG_FILE="x86_64 x86_64_250"
 两份 DIY 都设为 `Create_Ipv6_Lan=1`，由上级路由器提供 IPv6，旁路由通过 `@lan` 使用 DHCPv6。此模式保留 `odhcp6c`，不再强制选用会带入 6in4 的旧版 `ipv6helper`、`6rd`、`6to4`。两份 seed 也不再固定选择这三种隧道及其专用的 `kmod-sit`、`kmod-iptunnel`、`kmod-iptunnel4`。**原来手动配置过隧道的设备**，升级前请在对应 seed 中加回所用协议（例如 `CONFIG_PACKAGE_6in4=y`）再编译，内核模块按依赖带入。
 
 - `libpci` 在已查的 24.10、25.12 镜像里没有使用者。23.05 的 SNMP 通过 `libnetsnmp` 依赖它，因此取消跨版本固定选包，允许按需安装。预装插件不调用旧 Lua 模块 `luci.model.ipkg`，不再强制加入 `luci-lib-ipkg`；系统包管理器和 LuCI 软件包页面保留。
+- 12 月 29 日的 #193（6 网段）和 #194（250 网段）构建报告仍列出 `luci-lib-ipkg`：仅从 seed 删除显式选择不够，上游 `make defconfig` 会把它重新选中。现在两份 seed 均明确 `is not set`，插件校验在 `defconfig` 后清除并重跑一次；仍被选中就让构建失败。运行验收也会拒绝含此包的固件，seed 回写不会重新引入它。
 - `resolveip` 由 LuCI 和 PPP 脚本调用，`openssh-sftp-server` 供 Dropbear 传输文件。Nikki 需要 `yq`、`ip-full` 及其依赖 `libbpf`、`libelf`；HomeProxy 订阅脚本在 24.10 使用 `ucode-mod-digest`。这些包和代理核心所需的网络模块均保留。
 
 ### 手动与矩阵验证（2026-09-09）

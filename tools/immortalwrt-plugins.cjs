@@ -6,6 +6,7 @@ const { parseArgs } = require('node:util');
 
 const KUCAT_PACKAGES = Object.freeze(['luci-theme-kucat', 'luci-app-kucat-config', 'luci-i18n-kucat-config-zh-cn']);
 const BASELINE_LUCI = Object.freeze(['luci-app-autoupdate', 'luci-app-firewall', 'luci-app-opkg', 'luci-app-package-manager']);
+const FORBIDDEN_PACKAGES = Object.freeze(['luci-lib-ipkg']);
 const selected = text => new Set([...text.matchAll(/^CONFIG_PACKAGE_([^\s=]+)=y\r?$/gm)].map(match => match[1]));
 
 function repairKucatAcl(home) {
@@ -91,7 +92,7 @@ function ensurePlugins({ env = process.env, updateSeed = false, run = spawnSync 
   const seed = fs.readFileSync(path.join(root, 'build', folder, 'seed', config), 'utf8');
   repairKucatAcl(home);
   const configPath = path.join(home, '.config');
-  fs.writeFileSync(configPath, selectPackages(fs.readFileSync(configPath, 'utf8'), KUCAT_PACKAGES));
+  fs.writeFileSync(configPath, rewritePackages(selectPackages(fs.readFileSync(configPath, 'utf8'), KUCAT_PACKAGES), FORBIDDEN_PACKAGES, false));
 
   const execute = (file, args, options = {}) => {
     const result = run(file, args, { cwd: home, encoding: 'utf8', windowsHide: true, stdio: 'inherit', ...options });
@@ -113,13 +114,18 @@ function ensurePlugins({ env = process.env, updateSeed = false, run = spawnSync 
     return [...extras];
   };
   let generated = fs.readFileSync(configPath, 'utf8');
-  const extras = unrequested(generated);
+  const extras = [...new Set([
+    ...unrequested(generated),
+    ...FORBIDDEN_PACKAGES.filter(name => selected(generated).has(name)),
+  ])];
   if (extras.length) {
     fs.writeFileSync(configPath, rewritePackages(generated, extras, false));
     execute('make', ['defconfig']);
     generated = fs.readFileSync(configPath, 'utf8');
   }
   const actual = selected(generated);
+  const forbidden = FORBIDDEN_PACKAGES.filter(name => actual.has(name));
+  if (forbidden.length) throw new Error('禁止的包进入最终配置: ' + forbidden.join(', '));
   const missing = requested.filter(name => !actual.has(name));
   if (missing.length) throw new Error('请求的插件未进入最终配置: ' + missing.join(', '));
   const leftover = unrequested(generated);
@@ -129,7 +135,7 @@ function ensurePlugins({ env = process.env, updateSeed = false, run = spawnSync 
     const next = execute('bash', [path.join(home, 'scripts/diffconfig.sh')], { stdio: 'pipe' });
     if (!next?.trim()) throw new Error('diffconfig 生成的 seed 为空');
     // 保留明确请求，即使当前已被其他包作为依赖选中，后续也不能悄悄消失。
-    fs.writeFileSync(output, selectPackages(next, requested));
+    fs.writeFileSync(output, selectPackages(rewritePackages(next, FORBIDDEN_PACKAGES, false), requested));
   }
   return requested;
 }

@@ -68,6 +68,7 @@ function validateObservation(observed, expected, manifestPackages) {
       uci.reqaddress !== 'try' || uci.reqprefix !== 'auto' || !observed.firewallLanNetworks?.includes('ipv6'))) fail('IPv6 LAN 接口或防火墙设置未完成');
   if (expected.ipv6Mode === 'disabled' && (uci.ulaPrefix != null || uci.wan6 != null)) fail('IPv4 模式仍保留 IPv6 网络配置');
   if (!Array.isArray(observed.packages) || criticalPackages.some(name => !observed.packages.includes(name))) fail('kucat 必需插件缺失');
+  if (observed.packages.includes('luci-lib-ipkg')) fail('固件包含禁止的冗余包 luci-lib-ipkg');
   const luciPackages = list => list.filter(name => /^luci-(app|theme)-/.test(name));
   if (!sameValues(luciPackages(observed.packages), luciPackages(manifestPackages))) fail('实际插件清单与固件 manifest 不一致');
   for (const service of ['dnsmasq', 'uhttpd']) {

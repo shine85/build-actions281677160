@@ -174,6 +174,59 @@ test('两阶段允许 defconfig 移除旧子选项，回写时只保留 diffconf
   }
 });
 
+test('luci-lib-ipkg 即使被 defconfig 默认选中也会清除，回写 seed 继续禁用', () => {
+  const f = fixture();
+  let makes = 0;
+  const run = (file, args) => {
+    if (file !== 'make') return { status: 0, stdout: 'CONFIG_TARGET_x86=y\n' };
+    assert.deepEqual(args, ['defconfig']);
+    makes++;
+    const configPath = path.join(f.home, '.config');
+    const config = fs.readFileSync(configPath, 'utf8');
+    assert.match(config, /^# CONFIG_PACKAGE_luci-lib-ipkg is not set$/m);
+    if (makes === 1) fs.writeFileSync(configPath, config + 'CONFIG_PACKAGE_luci-lib-ipkg=y\n');
+    else assert.doesNotMatch(config, /^CONFIG_PACKAGE_luci-lib-ipkg=y/m);
+    return { status: 0 };
+  };
+  invoke(f, { updateSeed: true, run });
+  assert.equal(makes, 2);
+  assert.match(fs.readFileSync(path.join(f.home, '.config'), 'utf8'), /^# CONFIG_PACKAGE_luci-lib-ipkg is not set$/m);
+  assert.match(fs.readFileSync(f.output, 'utf8'), /^# CONFIG_PACKAGE_luci-lib-ipkg is not set$/m);
+});
+
+test('编译阶段也会清除 defconfig 默认选中的 luci-lib-ipkg，但不改写原 seed', () => {
+  const f = fixture();
+  let makes = 0;
+  const run = file => {
+    if (file !== 'make') return { status: 0 };
+    makes++;
+    const configPath = path.join(f.home, '.config');
+    const config = fs.readFileSync(configPath, 'utf8');
+    if (makes === 1) fs.writeFileSync(configPath, config + 'CONFIG_PACKAGE_luci-lib-ipkg=y\n');
+    else assert.doesNotMatch(config, /^CONFIG_PACKAGE_luci-lib-ipkg=y/m);
+    return { status: 0 };
+  };
+  invoke(f, { run });
+  assert.equal(makes, 2);
+  assert.match(fs.readFileSync(path.join(f.home, '.config'), 'utf8'), /^# CONFIG_PACKAGE_luci-lib-ipkg is not set$/m);
+  assert.equal(fs.readFileSync(f.output, 'utf8'), 'previous-seed\n');
+});
+
+test('luci-lib-ipkg 若在第二轮 defconfig 仍被选中则硬失败', () => {
+  const f = fixture();
+  let makes = 0;
+  const run = file => {
+    if (file !== 'make') return { status: 0 };
+    makes++;
+    const configPath = path.join(f.home, '.config');
+    fs.appendFileSync(configPath, 'CONFIG_PACKAGE_luci-lib-ipkg=y\n');
+    return { status: 0 };
+  };
+  assert.throws(() => invoke(f, { updateSeed: true, run }), /禁止的包进入最终配置: luci-lib-ipkg/);
+  assert.equal(makes, 2);
+  assert.equal(fs.readFileSync(f.output, 'utf8'), 'previous-seed\n');
+});
+
 test('即使同名主题子选项存在，缺少请求的 Argon 主题也必须阻止回写', () => {
   const f = fixture();
   fs.appendFileSync(f.seed, lines(['luci-theme-argon']));
@@ -227,6 +280,14 @@ test('defconfig 自动勾上的 luci-app 必须关掉，不能编进固件', () 
   const final = fs.readFileSync(path.join(f.home, '.config'), 'utf8');
   assert.match(final, /^CONFIG_PACKAGE_luci-app-firewall=y/m);
   assert.doesNotMatch(final, /^CONFIG_PACKAGE_luci-app-qmodem-next=y/m);
+});
+
+test('两份正式 seed 都显式禁用 luci-lib-ipkg', () => {
+  for (const name of ['x86_64', 'x86_64_250']) {
+    const seed = fs.readFileSync(path.join(repo, 'build/Immortalwrt/seed', name), 'utf8');
+    assert.match(seed, /^# CONFIG_PACKAGE_luci-lib-ipkg is not set\r?$/m, name);
+    assert.doesNotMatch(seed, /^CONFIG_PACKAGE_luci-lib-ipkg=[ym]\r?$/m, name);
+  }
 });
 
 test('第二轮 defconfig 仍勾上未请求插件时必须失败', () => {
