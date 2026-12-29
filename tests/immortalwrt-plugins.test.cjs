@@ -124,7 +124,7 @@ test('双配置只请求实际选中的应用和主题，不把 qmodem 或 Kconf
     assert.doesNotMatch(seed, /^CONFIG_PACKAGE_luci-app-qmodem(?:-next)?=[ym]\r?$/m);
     assert.doesNotMatch(seed, /^CONFIG_PACKAGE_(?:luci-app-ssr-plus(?:_\S+)?|shadowsocks-libev-\S+|shadowsocks-rust-sslocal)=[ym]\r?$/m, name);
     assert.doesNotMatch(seed, /^CONFIG_PACKAGE_(?:6in4|6rd|6to4|ipv6helper|kmod-sit|kmod-iptunnel4?)=[ym]\r?$/m, name);
-    assert.equal(/^CONFIG_PACKAGE_libpci=[ym]\r?$/m.test(seed), name === 'x86_64', name);
+    assert.doesNotMatch(seed, /^CONFIG_PACKAGE_libpci=[ym]\r?$/m, name);
     assert.match(seed, /^CONFIG_PACKAGE_resolveip=y\r?$/m, name);
     assert.match(seed, /^CONFIG_PACKAGE_openssh-sftp-server=y\r?$/m, name);
     assert.match(seed, /^CONFIG_PACKAGE_sing-box=y\r?$/m, name);
@@ -134,6 +134,59 @@ test('双配置只请求实际选中的应用和主题，不把 qmodem 或 Kconf
       'luci-i18n-kucat-config-zh-cn', 'luci-theme-argon', 'luci-theme-kucat',
     ], name);
   }
+});
+
+test('x86_64 每次 defconfig 都按依赖重算 libpci，且不将结果固化进共享 seed', () => {
+  for (const updateSeed of [true, false]) {
+    for (const snmpEnabled of [true, false]) {
+      const f = fixture();
+      const configPath = path.join(f.home, '.config');
+      const consumer = snmpEnabled ? 'snmpd' : 'luci-app-obsolete';
+      fs.appendFileSync(configPath, lines(['libpci', consumer]));
+      let defconfigs = 0;
+      const run = (file, args) => {
+        const content = fs.readFileSync(configPath, 'utf8');
+        if (file !== 'make') {
+          assert.equal(file, 'bash');
+          return { status: 0, stdout: content };
+        }
+        assert.deepEqual(args, ['defconfig']);
+        defconfigs++;
+        assert.match(content, /^# CONFIG_PACKAGE_libpci is not set$/m);
+        if (content.includes(lines([consumer]))) {
+          fs.writeFileSync(configPath, content.replace(
+            '# CONFIG_PACKAGE_libpci is not set',
+            'CONFIG_PACKAGE_libpci=y',
+          ));
+        }
+        return { status: 0 };
+      };
+      invoke(f, { updateSeed, run });
+      assert.equal(defconfigs, snmpEnabled ? 1 : 2);
+      assert.equal(/^CONFIG_PACKAGE_libpci=y\r?$/m.test(fs.readFileSync(configPath, 'utf8')), snmpEnabled);
+      const output = fs.readFileSync(f.output, 'utf8');
+      if (updateSeed) {
+        assert.doesNotMatch(output, /CONFIG_PACKAGE_libpci/);
+        if (snmpEnabled) assert.match(output, /^CONFIG_PACKAGE_snmpd=y$/m);
+      } else {
+        assert.equal(output, 'previous-seed\n');
+      }
+    }
+  }
+});
+
+test('250 配置保持原有 libpci 选择，不应用 6 网段规则', () => {
+  const f = fixture();
+  f.env.CONFIG_FILE = 'x86_64_250';
+  fs.copyFileSync(f.seed, f.seed + '_250');
+  const configPath = path.join(f.home, '.config');
+  fs.appendFileSync(configPath, lines(['libpci']));
+  invoke(f, { updateSeed: true, run: file => {
+    const content = fs.readFileSync(configPath, 'utf8');
+    assert.match(content, /^CONFIG_PACKAGE_libpci=y$/m);
+    return file === 'make' ? { status: 0 } : { status: 0, stdout: content };
+  } });
+  assert.match(fs.readFileSync(f.output, 'utf8'), /^CONFIG_PACKAGE_libpci=y$/m);
 });
 
 test('包清单缺失或不含应用和主题时停止核验，不能回写 seed', () => {

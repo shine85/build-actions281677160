@@ -7,6 +7,8 @@ const { parseArgs } = require('node:util');
 const KUCAT_PACKAGES = Object.freeze(['luci-theme-kucat', 'luci-app-kucat-config', 'luci-i18n-kucat-config-zh-cn']);
 const BASELINE_LUCI = Object.freeze(['luci-app-autoupdate', 'luci-app-firewall', 'luci-app-opkg', 'luci-app-package-manager']);
 const FORBIDDEN_PACKAGES = Object.freeze(['luci-lib-ipkg']);
+// 23.05 的 libnetsnmp 需要 libpci；只由各版本的依赖选入，不写回 6 网段共享 seed。
+const DEPENDENCY_ONLY_X86 = Object.freeze(['libpci']);
 const selected = text => new Set([...text.matchAll(/^CONFIG_PACKAGE_([^\s=]+)=y\r?$/gm)].map(match => match[1]));
 const selectedForbidden = text => new Set([...text.matchAll(/^CONFIG_PACKAGE_([^\s=]+)=[ym]\r?$/gm)]
   .map(match => match[1]).filter(name => FORBIDDEN_PACKAGES.includes(name)));
@@ -44,12 +46,17 @@ function requestedPlugins(seed, packages) {
   return [...new Set([...requested, ...KUCAT_PACKAGES])].sort();
 }
 
-function rewritePackages(text, packages, enabled) {
+function withoutPackageSelections(text, packages) {
+  if (packages.length === 0) return text;
   const names = new Set(packages);
-  const kept = text.replace(/\r\n/g, '\n').split('\n').filter(line => {
+  return text.replace(/\r\n/g, '\n').split('\n').filter(line => {
     const match = line.match(/^(?:CONFIG_PACKAGE_([^\s=]+)=.*|# CONFIG_PACKAGE_([^\s]+) is not set)$/);
     return !match || !names.has(match[1] || match[2]);
-  }).join('\n').replace(/\n*$/, '');
+  }).join('\n');
+}
+
+function rewritePackages(text, packages, enabled) {
+  const kept = withoutPackageSelections(text, packages).replace(/\n*$/, '');
   const lines = packages.map(name => enabled ? 'CONFIG_PACKAGE_' + name + '=y' : '# CONFIG_PACKAGE_' + name + ' is not set');
   return (kept ? kept + '\n' : '') + lines.join('\n') + '\n';
 }
@@ -90,11 +97,16 @@ function ensurePlugins({ env = process.env, updateSeed = false, run = spawnSync 
   const config = required(env, 'CONFIG_FILE');
   if (![folder, config].every(value => /^[A-Za-z0-9_-]+$/.test(value))) throw new Error('插件校验的目录或配置标识无效');
   const output = updateSeed ? required(env, 'CONFIG_TXT') : null;
+  const dependencyOnly = config === 'x86_64' ? DEPENDENCY_ONLY_X86 : [];
   // operates 和 CONFIG_TXT 已经过上游改写，不能用它们推断用户原始选择。
   const seed = fs.readFileSync(path.join(root, 'build', folder, 'seed', config), 'utf8');
   repairKucatAcl(home);
   const configPath = path.join(home, '.config');
-  fs.writeFileSync(configPath, rewritePackages(selectPackages(fs.readFileSync(configPath, 'utf8'), KUCAT_PACKAGES), FORBIDDEN_PACKAGES, false));
+  fs.writeFileSync(configPath, rewritePackages(
+    selectPackages(fs.readFileSync(configPath, 'utf8'), KUCAT_PACKAGES),
+    [...FORBIDDEN_PACKAGES, ...dependencyOnly],
+    false,
+  ));
 
   const execute = (file, args, options = {}) => {
     const result = run(file, args, { cwd: home, encoding: 'utf8', windowsHide: true, stdio: 'inherit', ...options });
@@ -121,7 +133,7 @@ function ensurePlugins({ env = process.env, updateSeed = false, run = spawnSync 
     ...selectedForbidden(generated),
   ])];
   if (extras.length) {
-    fs.writeFileSync(configPath, rewritePackages(generated, extras, false));
+    fs.writeFileSync(configPath, rewritePackages(generated, [...extras, ...dependencyOnly], false));
     execute('make', ['defconfig']);
     generated = fs.readFileSync(configPath, 'utf8');
   }
@@ -137,7 +149,8 @@ function ensurePlugins({ env = process.env, updateSeed = false, run = spawnSync 
     const next = execute('bash', [path.join(home, 'scripts/diffconfig.sh')], { stdio: 'pipe' });
     if (!next?.trim()) throw new Error('diffconfig 生成的 seed 为空');
     // 保留明确请求，即使当前已被其他包作为依赖选中，后续也不能悄悄消失。
-    fs.writeFileSync(output, selectPackages(rewritePackages(next, FORBIDDEN_PACKAGES, false), requested));
+    const seedWithoutDerived = withoutPackageSelections(next, dependencyOnly);
+    fs.writeFileSync(output, selectPackages(rewritePackages(seedWithoutDerived, FORBIDDEN_PACKAGES, false), requested));
   }
   return requested;
 }
