@@ -395,8 +395,6 @@ insert_step    "$W1" "选择本次编译使用的diy脚本"              '      
 insert_step    "$W1" "还原长期配置和diy脚本"                   "$MISHI_CONFIG"    frag_restore
 insert_step    "$W1" "应用上游编译修复" '      run: bash tools/immortalwrt-config.sh restore' frag_prepare_common
 ensure_plugin_step "$W1" "补回kucat配置插件到即将写入seed的配置" '      run: node tools/immortalwrt-plugins.cjs --write-seed' frag_kucat_stage1
-ensure_strict_step "$W1" "清理releases和workflows"
-
 echo "== 阶段二 ${W2##*/}"
 replace_command "$W2" '      uses: 281677160/common@mishi' "$ANCHOR_MISHI" frag_mishi_stage2 "准备动作"
 insert_block "$W2" '        ref: ${{ github.sha }}' "$CHECKOUT_ANCHOR" frag_checkout_stage2

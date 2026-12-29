@@ -179,21 +179,6 @@ jobs:
       if: env.COMPILATION_INFORMATION == 'true'
       uses: 281677160/common@message
     
-    - name: 清理releases和workflows
-      uses: danshui-git/delete-releases-workflows@main
-      with:
-        delete_releases: true
-        prerelease_option: all
-        releases_keep_keyword: targz/Update
-        releases_keep_latest: ${{ env.KEEP_RELEASES }}
-        delete_tags: true
-        max_releases_fetch: 300
-        delete_workflows: true
-        workflows_keep_latest: ${{ env.KEEP_WORKFLOWS }}
-        max_workflows_fetch: 300
-        repo: ${{ github.repository }}
-        gh_token: ${{ secrets.REPO_TOKEN }}
-
     - name: 触发启动"${{ matrix.target }}"开始编译
       if: steps.info.outcome == 'success'
       env:

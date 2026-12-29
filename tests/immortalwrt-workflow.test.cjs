@@ -107,7 +107,7 @@ test('同步覆盖后能恢复修复调用及失败传播，重复运行不产�
     text = text.split('\n').filter(line => !line.includes('IMMORTALWRT_COMPILED_AT=')).join('\n');
     text = text.replace('      uses: ./.github/actions/immortalwrt-mishi\n      with:\n        config_file: ${{ matrix.config_file }}', '      uses: 281677160/common@mishi');
     text = text.replace('      uses: ./.github/actions/immortalwrt-mishi', '      uses: 281677160/common@mishi');
-    for (const name of ['清理releases和workflows', '整理固件文件夹(需配合diy-part.sh设定使用)', '发送[在线更新固件]至云端']) {
+    for (const name of ['整理固件文件夹(需配合diy-part.sh设定使用)', '发送[在线更新固件]至云端']) {
       text = text.replace('    - name: ' + name + '\n', '    - name: ' + name + '\n      continue-on-error: true\n');
     }
     text = text.replace(
@@ -138,7 +138,11 @@ test('同步覆盖后能恢复修复调用及失败传播，重复运行不产�
   }
   assert.ok(one.indexOf('run: bash tools/prepare-immortalwrt.sh') > one.indexOf('run: bash tools/immortalwrt-config.sh restore'));
   assert.ok(step(one, '检测密匙/文件/版本').includes('config_file: ${{ matrix.config_file }}'), 'restore 不能截断 mishi 的 with 输入块');
-  assert.ok(!step(one, '清理releases和workflows').includes('continue-on-error:'));
+  for (const text of [one, two]) {
+    assert.doesNotMatch(text, /^\s*- name: 清理releases和workflows\s*$/m);
+    assert.doesNotMatch(text, /^\s*delete_(?:releases|tags|workflows):\s*true\s*$/m);
+    assert.doesNotMatch(text, /danshui-git\/delete-releases-workflows/);
+  }
   for (const name of ['整理固件文件夹(需配合diy-part.sh设定使用)', '发送[在线更新固件]至云端']) {
     assert.ok(!step(two, name).includes('continue-on-error:'));
   }
@@ -256,4 +260,11 @@ test('已撤下的手动测试输入不能再触发长期双配置', () => {
     assert.notEqual(result.status, 0, '旧测试输入仍能启动双配置');
     assert.equal(result.configs, undefined, '无效配置不能输出矩阵');
   }
+});
+
+test('ImmortalWrt 准备入口不得删除 releases、tags 或 workflow runs', () => {
+  const workflow = fs.readFileSync(path.join(repo, '.github/workflows/Immortalwrt.yml'), 'utf8');
+  assert.doesNotMatch(workflow, /^\s*- name: 清理releases和workflows\s*$/m);
+  assert.doesNotMatch(workflow, /^\s*delete_(?:releases|tags|workflows):\s*true\s*$/m);
+  assert.doesNotMatch(workflow, /danshui-git\/delete-releases-workflows/);
 });
