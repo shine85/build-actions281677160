@@ -8,6 +8,8 @@ const KUCAT_PACKAGES = Object.freeze(['luci-theme-kucat', 'luci-app-kucat-config
 const BASELINE_LUCI = Object.freeze(['luci-app-autoupdate', 'luci-app-firewall', 'luci-app-opkg', 'luci-app-package-manager']);
 const FORBIDDEN_PACKAGES = Object.freeze(['luci-lib-ipkg']);
 const selected = text => new Set([...text.matchAll(/^CONFIG_PACKAGE_([^\s=]+)=y\r?$/gm)].map(match => match[1]));
+const selectedForbidden = text => new Set([...text.matchAll(/^CONFIG_PACKAGE_([^\s=]+)=[ym]\r?$/gm)]
+  .map(match => match[1]).filter(name => FORBIDDEN_PACKAGES.includes(name)));
 
 function repairKucatAcl(home) {
   const filename = path.join(home, 'package/luci-theme-kucat/root/usr/share/rpcd/acl.d/luci-theme-kucat.json');
@@ -116,7 +118,7 @@ function ensurePlugins({ env = process.env, updateSeed = false, run = spawnSync 
   let generated = fs.readFileSync(configPath, 'utf8');
   const extras = [...new Set([
     ...unrequested(generated),
-    ...FORBIDDEN_PACKAGES.filter(name => selected(generated).has(name)),
+    ...selectedForbidden(generated),
   ])];
   if (extras.length) {
     fs.writeFileSync(configPath, rewritePackages(generated, extras, false));
@@ -124,7 +126,7 @@ function ensurePlugins({ env = process.env, updateSeed = false, run = spawnSync 
     generated = fs.readFileSync(configPath, 'utf8');
   }
   const actual = selected(generated);
-  const forbidden = FORBIDDEN_PACKAGES.filter(name => actual.has(name));
+  const forbidden = [...selectedForbidden(generated)];
   if (forbidden.length) throw new Error('禁止的包进入最终配置: ' + forbidden.join(', '));
   const missing = requested.filter(name => !actual.has(name));
   if (missing.length) throw new Error('请求的插件未进入最终配置: ' + missing.join(', '));
