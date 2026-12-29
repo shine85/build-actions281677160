@@ -88,6 +88,14 @@ frag_pick_stage1(){ cat > "$TMPD/f" <<'FRAG'
 FRAG
 }
 
+frag_dispatch_settings(){ cat > "$TMPD/f" <<'FRAG'
+
+    - name: 传递手动关闭在线更新设置
+      if: github.event_name == 'workflow_dispatch' && github.event.inputs.UPDATE_FIRMWARE_ONLINE == 'false'
+      run: bash tools/immortalwrt-config.sh dispatch-settings
+FRAG
+}
+
 frag_restore(){ cat > "$TMPD/f" <<'FRAG'
 
     - name: 还原长期配置和diy脚本
@@ -392,6 +400,7 @@ insert_block "$W1" '        ref: ${{ github.ref_name }}' "$CHECKOUT_ANCHOR" frag
 ensure_schedule_condition
 add_option     "$W1"
 insert_step    "$W1" "选择本次编译使用的diy脚本"              '        ref: ${{ github.ref_name }}' frag_pick_stage1
+insert_step    "$W1" "传递手动关闭在线更新设置"               "$MISHI_CONFIG"    frag_dispatch_settings
 insert_step    "$W1" "还原长期配置和diy脚本"                   "$MISHI_CONFIG"    frag_restore
 insert_step    "$W1" "应用上游编译修复" '      run: bash tools/immortalwrt-config.sh restore' frag_prepare_common
 ensure_plugin_step "$W1" "补回kucat配置插件到即将写入seed的配置" '      run: node tools/immortalwrt-plugins.cjs --write-seed' frag_kucat_stage1

@@ -77,7 +77,19 @@ case "${1:-}" in
   select)
     select_diy "$(read_config "${config_dir}/relevance/settings.ini")"
     ;;
+  dispatch-settings)
+    [[ "${GITHUB_EVENT_NAME:-}" == 'workflow_dispatch' ]] || exit 0
+    [[ "${UPDATE_FIRMWARE_ONLINE:-}" == 'false' ]] || exit 0
+    settings="${COMPILE_PATH:?缺少 COMPILE_PATH}/relevance/settings.ini"
+    [[ -f "$settings" ]] || fail "缺少触发设置: $settings"
+    if grep -q '^UPDATE_FIRMWARE_ONLINE=' "$settings"; then
+      sed -i 's/^UPDATE_FIRMWARE_ONLINE=.*/UPDATE_FIRMWARE_ONLINE=false/' "$settings"
+    else
+      printf '\nUPDATE_FIRMWARE_ONLINE=false\n' >> "$settings"
+    fi
+    printf '手动触发已关闭在线更新，并传递到编译阶段\n'
+    ;;
   *)
-    fail '用法: immortalwrt-config.sh matrix|prepare|restore|select'
+    fail '用法: immortalwrt-config.sh matrix|prepare|restore|select|dispatch-settings'
     ;;
 esac

@@ -123,7 +123,8 @@ test('双配置只请求实际选中的应用和主题，不把 qmodem 或 Kconf
     const seed = fs.readFileSync(path.join(repo, 'build/Immortalwrt/seed', name), 'utf8');
     assert.doesNotMatch(seed, /^CONFIG_PACKAGE_luci-app-qmodem(?:-next)?=[ym]\r?$/m);
     assert.doesNotMatch(seed, /^CONFIG_PACKAGE_(?:luci-app-ssr-plus(?:_\S+)?|shadowsocks-libev-\S+|shadowsocks-rust-sslocal)=[ym]\r?$/m, name);
-    assert.doesNotMatch(seed, /^CONFIG_PACKAGE_(?:6in4|6rd|6to4|ipv6helper|kmod-sit|kmod-iptunnel4?|libpci)=[ym]\r?$/m, name);
+    assert.doesNotMatch(seed, /^CONFIG_PACKAGE_(?:6in4|6rd|6to4|ipv6helper|kmod-sit|kmod-iptunnel4?)=[ym]\r?$/m, name);
+    assert.equal(/^CONFIG_PACKAGE_libpci=[ym]\r?$/m.test(seed), name === 'x86_64', name);
     assert.match(seed, /^CONFIG_PACKAGE_resolveip=y\r?$/m, name);
     assert.match(seed, /^CONFIG_PACKAGE_openssh-sftp-server=y\r?$/m, name);
     assert.match(seed, /^CONFIG_PACKAGE_sing-box=y\r?$/m, name);

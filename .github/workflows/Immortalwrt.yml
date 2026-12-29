@@ -139,6 +139,10 @@ jobs:
       with:
         config_file: ${{ matrix.config_file }}
 
+    - name: 传递手动关闭在线更新设置
+      if: github.event_name == 'workflow_dispatch' && github.event.inputs.UPDATE_FIRMWARE_ONLINE == 'false'
+      run: bash tools/immortalwrt-config.sh dispatch-settings
+
     - name: 还原长期配置和diy脚本
       run: bash tools/immortalwrt-config.sh restore
 

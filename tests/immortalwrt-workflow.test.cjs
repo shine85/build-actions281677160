@@ -136,6 +136,10 @@ test('同步覆盖后能恢复修复调用及失败传播，重复运行不产�
     assert.ok(hook < text.indexOf('    - name: 部署编译环境'));
     assert.equal(text.split('run: bash tools/prepare-immortalwrt.sh').length, 2, '只恢复一次修复步骤');
   }
+  const onlineUpdateDispatch = step(one, '传递手动关闭在线更新设置');
+  assert.match(onlineUpdateDispatch, /github\.event\.inputs\.UPDATE_FIRMWARE_ONLINE == 'false'/);
+  assert.ok(onlineUpdateDispatch.includes('bash tools/immortalwrt-config.sh dispatch-settings'));
+  assert.ok(one.indexOf(onlineUpdateDispatch) < one.indexOf('uses: 281677160/common@trigger'), '关闭设置必须在触发编译前写入');
   assert.ok(one.indexOf('run: bash tools/prepare-immortalwrt.sh') > one.indexOf('run: bash tools/immortalwrt-config.sh restore'));
   assert.ok(step(one, '检测密匙/文件/版本').includes('config_file: ${{ matrix.config_file }}'), 'restore 不能截断 mishi 的 with 输入块');
   for (const text of [one, two]) {
@@ -267,4 +271,42 @@ test('ImmortalWrt 准备入口不得删除 releases、tags 或 workflow runs', (
   assert.doesNotMatch(workflow, /^\s*- name: 清理releases和workflows\s*$/m);
   assert.doesNotMatch(workflow, /^\s*delete_(?:releases|tags|workflows):\s*true\s*$/m);
   assert.doesNotMatch(workflow, /danshui-git\/delete-releases-workflows/);
+});
+
+test('手动关闭在线更新会写入编译阶段配置，未关闭输入不改配置', () => {
+  const settings = path.join(dir, 'build/Immortalwrt/relevance/settings.ini');
+  fs.mkdirSync(path.dirname(settings), { recursive: true });
+  fs.writeFileSync(settings, 'UPDATE_FIRMWARE_ONLINE=true\n');
+  const script = path.join(repo, 'tools/immortalwrt-config.sh');
+  const runDispatchSettings = (event, value) => spawnSync('bash', [script, 'dispatch-settings'], {
+    cwd: repo,
+    encoding: 'utf8',
+    timeout: 60000,
+    windowsHide: true,
+    env: { ...process.env, GITHUB_EVENT_NAME: event, UPDATE_FIRMWARE_ONLINE: value,
+      COMPILE_PATH: path.join(dir, 'build/Immortalwrt') },
+  });
+  const disabled = runDispatchSettings('workflow_dispatch', 'false');
+  assert.ifError(disabled.error);
+  assert.equal(disabled.status, 0, disabled.stderr + disabled.stdout);
+  assert.equal(fs.readFileSync(settings, 'utf8'), 'UPDATE_FIRMWARE_ONLINE=false\n');
+  fs.writeFileSync(settings, 'UPDATE_FIRMWARE_ONLINE=true\n');
+  const unchanged = runDispatchSettings('workflow_dispatch', undefined);
+  assert.ifError(unchanged.error);
+  assert.equal(unchanged.status, 0, unchanged.stderr + unchanged.stdout);
+  assert.equal(fs.readFileSync(settings, 'utf8'), 'UPDATE_FIRMWARE_ONLINE=true\n');
+});
+
+test('在线更新关闭值沿阶段一配置传入二阶段，并阻止在线发布', () => {
+  const mishi = fs.readFileSync(path.join(repo, '.github/actions/immortalwrt-mishi/action.yml'), 'utf8');
+  assert.match(mishi, /github\.event_name.*== "push"/);
+  assert.match(mishi, /source \$\{COMPILE_PATH\}\/relevance\/settings\.ini/);
+  assert.match(mishi, /echo "UPDATE_FIRMWARE_ONLINE=\$\{UPDATE_FIRMWARE_ONLINE\}" >> \$\{GITHUB_ENV\}/);
+
+  const compile = fs.readFileSync(path.join(repo, '.github/workflows/compile.yml'), 'utf8');
+  assert.match(compile, /ref: \$\{\{ github\.sha \}\}/, '二阶段必须检出触发 push 的设置文件版本');
+  assert.match(compile, /uses: \.\/\.github\/actions\/immortalwrt-mishi/);
+  for (const name of ['生成发布标题和插件说明', '发送[在线更新固件]至云端']) {
+    assert.match(step(compile, name), /env\.UPDATE_FIRMWARE_ONLINE == 'true'/, name);
+  }
 });
